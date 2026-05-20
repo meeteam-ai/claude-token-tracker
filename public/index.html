@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Claude Token Tracker</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<style>
+  body { background:#0b0d14; color:#e2e8f0; font-family:system-ui,sans-serif; }
+  .card { background:#13161f; border:1px solid #1e2235; border-radius:12px; }
+  .tab-btn { padding:8px 18px; border-radius:8px; font-size:13px; cursor:pointer; transition:all .15s; color:#64748b; }
+  .tab-btn.active { background:#1e2235; color:#e2e8f0; }
+  .tab-btn:hover:not(.active) { color:#94a3b8; }
+  .badge { background:#1e2235; border-radius:6px; font-size:11px; padding:2px 8px; }
+  .dot-live { width:8px;height:8px;border-radius:50%;background:#4ade80;animation:pulse-dot 2s infinite; }
+  @keyframes pulse-dot{0%,100%{opacity:1}50%{opacity:.3}}
+  .progress-bar { height:6px; border-radius:3px; background:#1e2235; overflow:hidden; }
+  .progress-fill { height:100%; border-radius:3px; transition:width .4s; }
+  .gauge-wrap { position:relative; width:200px; height:110px; margin:0 auto; }
+  .gauge-wrap svg { overflow:visible; }
+  .gauge-text { position:absolute; bottom:0; left:50%; transform:translateX(-50%); text-align:center; }
+  .kpi-label { font-size:11px; color:#64748b; margin-bottom:4px; text-transform:uppercase; letter-spacing:.05em; }
+  .kpi-value { font-size:22px; font-weight:700; }
+  .kpi-sub   { font-size:11px; color:#475569; margin-top:2px; }
+  tr.row:hover { background:#111420; }
+</style>
+</head>
+<body class="min-h-screen">
+
+<!-- HEADER -->
+<div class="border-b border-[#1e2235] px-6 py-3 flex items-center justify-between">
+  <div class="flex items-center gap-3">
+    <div class="dot-live" id="live-dot"></div>
+    <span class="font-semibold text-white text-sm">Claude Token Tracker</span>
+  </div>
+  <div class="flex gap-1" id="tabs">
+    <button class="tab-btn active" data-tab="overview">Resumen</button>
+    <button class="tab-btn" data-tab="active">Sesión Activa</button>
+    <button class="tab-btn" data-tab="compactions">Compactaciones</button>
+    <button class="tab-btn" data-tab="sessions">Sesiones</button>
+  </div>
+  <span id="last-update" class="badge text-slate-400 text-xs">—</span>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════
+     TAB: OVERVIEW
+══════════════════════════════════════════════════════════════════════ -->
+<div id="tab-overview" class="tab-content p-6 max-w-6xl mx-auto space-y-5">
+
+  <!-- KPIs row 1: Costos -->
+  <div>
+    <p class="text-xs text-slate-500 uppercase tracking-widest mb-3">Costos</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="card p-4">
+        <p class="kpi-label">Costo total</p>
+        <p id="ov-total-cost" class="kpi-value text-white">—</p>
+        <p class="kpi-sub">USD acumulado</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Costo hoy</p>
+        <p id="ov-today-cost" class="kpi-value text-emerald-400">—</p>
+        <p id="ov-today-tokens" class="kpi-sub">— tokens hoy</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Mensajes totales</p>
+        <p id="ov-total-msgs" class="kpi-value text-blue-400">—</p>
+        <p id="ov-total-sessions" class="kpi-sub">— sesiones</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Web searches</p>
+        <p id="ov-searches" class="kpi-value text-violet-400">—</p>
+        <p id="ov-fetches" class="kpi-sub">— fetches</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPIs row 2: Tokens -->
+  <div>
+    <p class="text-xs text-slate-500 uppercase tracking-widest mb-3">Tokens</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="card p-4">
+        <p class="kpi-label">Tokens entrada</p>
+        <p id="ov-input" class="kpi-value text-sky-400">—</p>
+        <p class="kpi-sub">input frescos</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Tokens salida</p>
+        <p id="ov-output" class="kpi-value text-purple-400">—</p>
+        <p class="kpi-sub">output generado</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Cache read</p>
+        <p id="ov-cache-r" class="kpi-value text-teal-400">—</p>
+        <p class="kpi-sub">tokens reutilizados</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Cache savings</p>
+        <p id="ov-cache-rate" class="kpi-value text-green-400">—</p>
+        <p class="kpi-sub">% tokens en caché</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPIs row 3: Contexto -->
+  <div>
+    <p class="text-xs text-slate-500 uppercase tracking-widest mb-3">Contexto</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="card p-4">
+        <p class="kpi-label">Compactaciones</p>
+        <p id="ov-compactions" class="kpi-value text-amber-400">—</p>
+        <p id="ov-auto-pct" class="kpi-sub">— automáticas</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Llenado promedio</p>
+        <p id="ov-avg-fill" class="kpi-value text-rose-400">—</p>
+        <p class="kpi-sub">al compactar</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Cache write</p>
+        <p id="ov-cache-w" class="kpi-value text-orange-400">—</p>
+        <p class="kpi-sub">tokens escritos</p>
+      </div>
+      <div class="card p-4">
+        <p class="kpi-label">Sesiones activas</p>
+        <p id="ov-sessions" class="kpi-value text-indigo-400">—</p>
+        <p class="kpi-sub">proyectos únicos</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="card p-4">
+      <h2 class="kpi-label mb-3">Tokens por día (7 días)</h2>
+      <canvas id="chart-tokens" height="160"></canvas>
+    </div>
+    <div class="card p-4">
+      <h2 class="kpi-label mb-3">Costo USD por día</h2>
+      <canvas id="chart-cost" height="160"></canvas>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="card p-4">
+      <h2 class="kpi-label mb-4">Top proyectos</h2>
+      <div id="ov-projects" class="space-y-3"></div>
+    </div>
+    <div class="card p-4">
+      <h2 class="kpi-label mb-4">Por modelo</h2>
+      <div id="ov-models" class="space-y-3"></div>
+    </div>
+  </div>
+
+  <div class="card p-4">
+    <h2 class="kpi-label mb-3">Compactaciones por día</h2>
+    <canvas id="chart-compacts" height="100"></canvas>
+  </div>
+
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════
+     TAB: SESIÓN ACTIVA
+══════════════════════════════════════════════════════════════════════ -->
+<div id="tab-active" class="tab-content hidden p-6 max-w-5xl mx-auto space-y-4">
+
+  <div class="card p-4 flex flex-wrap gap-4 items-center">
+    <div class="flex-1 min-w-0">
+      <p id="act-title" class="font-semibold text-white truncate">—</p>
+      <p id="act-project" class="text-slate-400 text-xs mt-0.5 truncate">—</p>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <span class="badge text-slate-300" id="act-branch">—</span>
+      <span class="badge text-slate-300" id="act-entry">cli</span>
+      <span class="badge text-slate-300" id="act-msgs">— msgs</span>
+      <span class="badge text-emerald-400" id="act-cost">$—</span>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Gauge -->
+    <div class="card p-5 flex flex-col items-center justify-center">
+      <p class="kpi-label mb-3">Contexto usado</p>
+      <div class="gauge-wrap">
+        <svg viewBox="0 0 200 110" width="200" height="110">
+          <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#1e2235" stroke-width="16" stroke-linecap="round"/>
+          <path id="gauge-arc" d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#3b82f6" stroke-width="16"
+            stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3"
+            style="transition:stroke-dashoffset .6s,stroke .4s"/>
+        </svg>
+        <div class="gauge-text">
+          <p id="gauge-pct" class="text-3xl font-bold text-white">0%</p>
+          <p id="gauge-tokens" class="text-xs text-slate-400">0 / 200K</p>
+        </div>
+      </div>
+      <p id="gauge-label" class="text-xs text-slate-500 mt-3">sin datos</p>
+    </div>
+
+    <!-- Stats -->
+    <div class="card p-4 space-y-3">
+      <p class="kpi-label">Esta sesión</p>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Contexto actual</span><span id="act-ctx-now" class="text-white font-mono">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Máximo alcanzado</span><span id="act-ctx-max" class="text-amber-400 font-mono">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Tokens entrada</span><span id="act-input" class="text-sky-400 font-mono">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Tokens salida</span><span id="act-output" class="text-purple-400 font-mono">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Cache read</span><span id="act-cache" class="text-teal-400 font-mono">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Compactaciones</span><span id="act-compacts" class="text-rose-400 font-bold">—</span></div>
+      <div class="flex justify-between text-sm"><span class="text-slate-400">Última actividad</span><span id="act-last" class="text-slate-300 text-xs">—</span></div>
+    </div>
+
+    <!-- Compactions this session -->
+    <div class="card p-4">
+      <p class="kpi-label mb-3">Compactaciones en sesión</p>
+      <div id="act-compact-list" class="space-y-2 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Context growth chart -->
+  <div class="card p-4">
+    <h2 class="kpi-label mb-3">Crecimiento del contexto (últimos 60 turnos)</h2>
+    <canvas id="chart-growth" height="160"></canvas>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════
+     TAB: COMPACTACIONES
+══════════════════════════════════════════════════════════════════════ -->
+<div id="tab-compactions" class="tab-content hidden p-6 max-w-4xl mx-auto space-y-4">
+  <div class="grid grid-cols-3 gap-4">
+    <div class="card p-4"><p class="kpi-label">Total</p><p id="cp-total" class="kpi-value text-white">—</p></div>
+    <div class="card p-4"><p class="kpi-label">Promedio llenado</p><p id="cp-avg" class="kpi-value text-amber-400">—</p></div>
+    <div class="card p-4"><p class="kpi-label">Tiempo promedio</p><p id="cp-time" class="kpi-value text-blue-400">—</p></div>
+  </div>
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-[#1e2235] text-slate-500 text-xs">
+          <th class="text-left p-3">Fecha / hora</th>
+          <th class="text-left p-3">Proyecto</th>
+          <th class="text-right p-3">Pre</th>
+          <th class="text-right p-3">Post</th>
+          <th class="text-right p-3">Llenado</th>
+          <th class="text-right p-3">Duración</th>
+          <th class="text-center p-3">Tipo</th>
+        </tr>
+      </thead>
+      <tbody id="cp-table"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════
+     TAB: SESIONES
+══════════════════════════════════════════════════════════════════════ -->
+<div id="tab-sessions" class="tab-content hidden p-6 max-w-5xl mx-auto">
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-[#1e2235] text-slate-500 text-xs">
+          <th class="text-left p-3">Sesión</th>
+          <th class="text-left p-3">Proyecto</th>
+          <th class="text-right p-3">Msgs</th>
+          <th class="text-right p-3">Ctx máx</th>
+          <th class="text-right p-3">Compacts</th>
+          <th class="text-right p-3">Cache hit</th>
+          <th class="text-right p-3">Costo</th>
+          <th class="text-left p-3">Última actividad</th>
+        </tr>
+      </thead>
+      <tbody id="sess-table"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ── Tabs ──────────────────────────────────────────────────────────────────
+document.getElementById('tabs').addEventListener('click', e => {
+  const btn = e.target.closest('.tab-btn');
+  if (!btn) return;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
+  btn.classList.add('active');
+  document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+});
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+const fmt     = n => n >= 1e6 ? (n/1e6).toFixed(2)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'K' : String(n||0);
+const fmtCost = n => '$' + (n||0).toFixed(4);
+const fmtDate = s => s ? new Date(s).toLocaleString('es-CO',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
+const fillColor = p => p >= 90 ? '#ef4444' : p >= 70 ? '#f59e0b' : p >= 40 ? '#3b82f6' : '#4ade80';
+const set = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
+
+// ── Chart setup ───────────────────────────────────────────────────────────
+const base = {
+  responsive:true,
+  plugins:{ legend:{ display:false } },
+  scales:{
+    x:{ ticks:{ color:'#475569', font:{size:10} }, grid:{ color:'#1a1d2a' } },
+    y:{ ticks:{ color:'#475569', font:{size:10} }, grid:{ color:'#1a1d2a' } },
+  }
+};
+
+const tokensChart = new Chart('chart-tokens', {
+  type:'bar',
+  data:{ labels:[], datasets:[
+    { label:'Entrada', data:[], backgroundColor:'#3b82f6', stack:'s' },
+    { label:'Salida',  data:[], backgroundColor:'#8b5cf6', stack:'s' },
+    { label:'Cache R', data:[], backgroundColor:'#14b8a6', stack:'s' },
+  ]},
+  options:{ ...base,
+    plugins:{ legend:{ display:true, labels:{ color:'#94a3b8', font:{size:10}, boxWidth:10 } } },
+    scales:{ x:{...base.scales.x, stacked:true}, y:{...base.scales.y, stacked:true} }
+  }
+});
+
+const costChart = new Chart('chart-cost', {
+  type:'line',
+  data:{ labels:[], datasets:[{
+    label:'USD', data:[],
+    borderColor:'#f59e0b', backgroundColor:'rgba(245,158,11,0.08)',
+    tension:0.3, fill:true, pointRadius:3
+  }]},
+  options:{ ...base }
+});
+
+const compactsChart = new Chart('chart-compacts', {
+  type:'bar',
+  data:{ labels:[], datasets:[{ data:[], backgroundColor:'#f59e0b44', borderColor:'#f59e0b', borderWidth:1, borderRadius:4 }] },
+  options:{ ...base }
+});
+
+const growthChart = new Chart('chart-growth', {
+  type:'line',
+  data:{ labels:[], datasets:[
+    { label:'Contexto', data:[], borderColor:'#3b82f6', backgroundColor:'rgba(59,130,246,0.07)',
+      tension:0.3, fill:true, pointRadius:0, borderWidth:2 },
+    { label:'Límite 200K', data:[], borderColor:'#ef444466', borderDash:[5,4],
+      pointRadius:0, borderWidth:1.5, fill:false },
+  ]},
+  options:{ ...base,
+    plugins:{ legend:{ display:true, labels:{ color:'#94a3b8', font:{size:10}, boxWidth:10 } } }
+  }
+});
+
+// ── Gauge ─────────────────────────────────────────────────────────────────
+function setGauge(pct) {
+  const arc = document.getElementById('gauge-arc');
+  const offset = 251.3 - (Math.min(pct,100)/100) * 251.3;
+  arc.style.strokeDashoffset = offset;
+  arc.style.stroke = fillColor(pct);
+}
+
+// ── Render: Overview ──────────────────────────────────────────────────────
+function renderOverview(d) {
+  set('ov-total-cost',    fmtCost(d.total_cost));
+  set('ov-today-cost',    fmtCost(d.today_cost));
+  set('ov-today-tokens',  fmt(d.today_tokens) + ' tokens hoy');
+  set('ov-total-msgs',    fmt(d.total_messages));
+  set('ov-total-sessions', d.total_sessions + ' sesiones');
+  set('ov-searches',      fmt(d.total_searches ?? 0));
+  set('ov-fetches',       fmt(d.total_fetches ?? 0) + ' fetches');
+  set('ov-input',         fmt(d.total_input));
+  set('ov-output',        fmt(d.total_output));
+  set('ov-cache-r',       fmt(d.total_cache_r));
+  set('ov-cache-w',       fmt(d.total_cache_w));
+
+  const allT = (d.total_input||0) + (d.total_output||0) + (d.total_cache_r||0);
+  const cacheRate = allT > 0 ? Math.round(d.total_cache_r / allT * 100) : 0;
+  set('ov-cache-rate',   cacheRate + '%');
+
+  set('ov-compactions',  d.total_compactions);
+  set('ov-auto-pct',     d.auto_compactions + ' automáticas');
+  set('ov-avg-fill',     (d.avg_fill_pct||0).toFixed(0) + '%');
+  set('ov-sessions',     d.total_sessions);
+
+  // Token chart
+  tokensChart.data.labels = d.last7.map(r => r.day.slice(5));
+  tokensChart.data.datasets[0].data = d.last7.map(r => r.input);
+  tokensChart.data.datasets[1].data = d.last7.map(r => r.output);
+  tokensChart.data.datasets[2].data = d.last7.map(r => r.cache_r||0);
+  tokensChart.update();
+
+  // Cost chart
+  costChart.data.labels = d.last7.map(r => r.day.slice(5));
+  costChart.data.datasets[0].data = d.last7.map(r => +(r.cost||0).toFixed(4));
+  costChart.update();
+
+  // Compacts chart
+  compactsChart.data.labels = d.last7.map(r => r.day.slice(5));
+  compactsChart.data.datasets[0].data = d.last7.map(r => r.compactions);
+  compactsChart.update();
+
+  // Projects
+  const maxPT = d.by_project[0]?.tokens || 1;
+  document.getElementById('ov-projects').innerHTML = d.by_project.map(p => `
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300 truncate max-w-[220px]">${p.project}</span>
+        <span class="text-slate-500 ml-2 whitespace-nowrap">${fmt(p.tokens)} · ${fmtCost(p.cost)} · ${p.compactions}x</span>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill bg-blue-500" style="width:${Math.round(p.tokens/maxPT*100)}%"></div>
+      </div>
+    </div>`).join('') || '<p class="text-slate-600 text-xs">Sin datos</p>';
+
+  // Models
+  const byModel = d.by_model || [];
+  const maxMT = byModel[0]?.tokens || 1;
+  document.getElementById('ov-models').innerHTML = byModel.map(m => `
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">${m.model}</span>
+        <span class="text-slate-500">${fmt(m.tokens)} · ${fmtCost(m.cost)}</span>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill bg-violet-500" style="width:${Math.round(m.tokens/maxMT*100)}%"></div>
+      </div>
+    </div>`).join('') || '<p class="text-slate-600 text-xs">Sin datos</p>';
+}
+
+// ── Render: Active session ────────────────────────────────────────────────
+function renderActive(d) {
+  if (!d?.session) { set('act-title','Sin sesión activa'); return; }
+  const s = d.session;
+
+  set('act-title',   s.ai_title || 'Sesión sin título');
+  set('act-project', s.project);
+  set('act-branch',  s.git_branch || 'sin rama');
+  set('act-entry',   s.entrypoint || 'cli');
+  set('act-msgs',    s.total_messages + ' msgs');
+  set('act-cost',    fmtCost(s.total_cost));
+  set('act-ctx-now', fmt(d.current_context) + ' tokens');
+  set('act-ctx-max', fmt(s.max_context_size) + ' tokens');
+  set('act-compacts', s.compaction_count);
+  set('act-last',    fmtDate(s.last_seen));
+
+  // Session token breakdown from messages
+  const msgs = d.session_messages || {};
+  set('act-input',  fmt(msgs.input  || 0));
+  set('act-output', fmt(msgs.output || 0));
+  set('act-cache',  fmt(msgs.cache_r|| 0));
+
+  const pct = d.fill_pct || 0;
+  setGauge(pct);
+  set('gauge-pct',    pct + '%');
+  set('gauge-tokens', fmt(d.current_context) + ' / 200K');
+  document.getElementById('gauge-pct').style.color = fillColor(pct);
+  set('gauge-label',
+    pct >= 90 ? '⚠ Cerca del límite' :
+    pct >= 70 ? 'Contexto alto' :
+    pct >= 40 ? 'Uso moderado' : 'Contexto libre');
+
+  document.getElementById('act-compact-list').innerHTML = (d.compactions||[]).length
+    ? d.compactions.map(c => `
+        <div class="flex justify-between items-center py-1.5 border-b border-[#1e2235] last:border-0">
+          <span class="text-slate-400">${fmtDate(c.timestamp)}</span>
+          <span class="font-bold" style="color:${fillColor(c.fill_pct)}">${c.fill_pct}%</span>
+          <span class="badge ${c.trigger==='auto'?'text-amber-400':'text-blue-400'}">${c.trigger}</span>
+        </div>`).join('')
+    : '<p class="text-slate-600 text-xs">Sin compactaciones en esta sesión</p>';
+
+  const growth = d.context_growth || [];
+  growthChart.data.labels = growth.map((_,i) => i+1);
+  growthChart.data.datasets[0].data = growth.map(p => p.ctx);
+  growthChart.data.datasets[1].data = growth.map(() => 200000);
+  growthChart.update();
+}
+
+// ── Render: Compactions ───────────────────────────────────────────────────
+function renderCompactions(list) {
+  if (!list?.length) return;
+  set('cp-total', list.length);
+  set('cp-avg',   (list.reduce((s,c)=>s+c.fill_pct,0)/list.length).toFixed(0)+'%');
+  set('cp-time',  (list.reduce((s,c)=>s+c.duration_ms,0)/list.length/1000).toFixed(0)+'s');
+
+  document.getElementById('cp-table').innerHTML = list.map(c => `
+    <tr class="row border-b border-[#1e2235]">
+      <td class="p-3 text-slate-300 text-xs whitespace-nowrap">${fmtDate(c.timestamp)}</td>
+      <td class="p-3 text-slate-400 text-xs max-w-[180px] truncate">${c.project}</td>
+      <td class="p-3 text-right font-mono text-xs text-slate-300">${fmt(c.pre_tokens)}</td>
+      <td class="p-3 text-right font-mono text-xs text-slate-500">${fmt(c.post_tokens)}</td>
+      <td class="p-3 text-right">
+        <div class="flex items-center justify-end gap-2">
+          <div class="progress-bar w-16">
+            <div class="progress-fill" style="width:${c.fill_pct}%;background:${fillColor(c.fill_pct)}"></div>
+          </div>
+          <span class="text-xs font-bold" style="color:${fillColor(c.fill_pct)}">${c.fill_pct}%</span>
+        </div>
+      </td>
+      <td class="p-3 text-right text-xs text-slate-400">${(c.duration_ms/1000).toFixed(0)}s</td>
+      <td class="p-3 text-center">
+        <span class="badge ${c.trigger==='auto'?'text-amber-400':'text-blue-400'}">${c.trigger}</span>
+      </td>
+    </tr>`).join('');
+}
+
+// ── Render: Sessions ──────────────────────────────────────────────────────
+function renderSessions(list) {
+  if (!list?.length) return;
+  document.getElementById('sess-table').innerHTML = list.map(s => {
+    const pct = Math.round(s.max_context_size/200000*100);
+    const allT = (s.total_input||0)+(s.total_output||0)+(s.total_cache_r||0);
+    const cacheHit = allT > 0 ? Math.round((s.total_cache_r||0)/allT*100) : 0;
+    return `
+    <tr class="row border-b border-[#1e2235]">
+      <td class="p-3">
+        <p class="text-slate-200 text-xs font-medium truncate max-w-[200px]">${s.ai_title||'Sin título'}</p>
+        ${s.agent_name?`<p class="text-slate-500 text-xs">${s.agent_name}</p>`:''}
+      </td>
+      <td class="p-3 text-slate-400 text-xs max-w-[130px] truncate">${s.project}</td>
+      <td class="p-3 text-right text-xs text-slate-300">${s.total_messages}</td>
+      <td class="p-3 text-right">
+        <span class="text-xs font-mono" style="color:${fillColor(pct)}">${fmt(s.max_context_size)}</span>
+        <span class="text-slate-600 text-xs"> (${pct}%)</span>
+      </td>
+      <td class="p-3 text-right font-bold ${s.compaction_count>0?'text-amber-400':'text-slate-600'}">${s.compaction_count}</td>
+      <td class="p-3 text-right text-xs text-teal-400">${cacheHit}%</td>
+      <td class="p-3 text-right text-xs text-emerald-400">${fmtCost(s.total_cost)}</td>
+      <td class="p-3 text-xs text-slate-500 whitespace-nowrap">${fmtDate(s.last_seen)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ── SSE ───────────────────────────────────────────────────────────────────
+function connect() {
+  const es = new EventSource('/events');
+  const dot = document.getElementById('live-dot');
+  es.onmessage = ({ data }) => {
+    const { type, data: d } = JSON.parse(data);
+    if (type === 'overview')    renderOverview(d);
+    if (type === 'active')      renderActive(d);
+    if (type === 'compactions') renderCompactions(d);
+    if (type === 'sessions')    renderSessions(d);
+    set('last-update', new Date().toLocaleTimeString('es-CO'));
+  };
+  es.onerror = () => { dot.style.background='#ef4444'; setTimeout(connect,3000); };
+  es.onopen  = () => { dot.style.background='#4ade80'; };
+}
+
+connect();
+</script>
+</body>
+</html>
